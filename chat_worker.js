@@ -37,11 +37,43 @@ function safeSend(ws, data) {
   }
 }
 
+const RECENT_MSGS_KEY = "recent_msgs";
+const MAX_RECENT_MESSAGES = 50;
+const MAX_BUFFER_BYTES = 1200 * 1024; // ~1.2 MB (an toàn dưới giới hạn 2 MB/key của DO)
+const MESSAGE_TTL_MS = 24 * 60 * 60 * 1000; // 24 giờ
+
 export class ChatRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     // Tự động trả lời "ping" -> "pong" mà không đánh thức Durable Object khỏi hibernation
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  async _getRecentMessages() {
+    try {
+      const stored = await this.ctx.storage.get(RECENT_MSGS_KEY);
+      if (!Array.isArray(stored)) return [];
+      const cutoff = Date.now() - MESSAGE_TTL_MS;
+      return stored.filter((item) => item && item.payload && typeof item.serverTs === "number" && item.serverTs >= cutoff);
+    } catch {
+      return [];
+    }
+  }
+
+  async _appendRecentMessage(senderKey, payload, serverTs) {
+    const list = await this._getRecentMessages();
+    list.push({ senderKey, payload, serverTs });
+    while (list.length > MAX_RECENT_MESSAGES) list.shift();
+    let encoded = JSON.stringify(list);
+    while (encoded.length > MAX_BUFFER_BYTES && list.length > 1) {
+      list.shift();
+      encoded = JSON.stringify(list);
+    }
+    try {
+      await this.ctx.storage.put(RECENT_MSGS_KEY, list);
+    } catch {
+      // Bỏ qua lỗi ghi tạm nếu storage quá tải để không làm gián đoạn relay realtime
+    }
   }
 
   async fetch(request) {
@@ -52,6 +84,8 @@ export class ChatRoom extends DurableObject {
     const url = new URL(request.url);
     const nick = (url.searchParams.get("nick") || "").trim().slice(0, MAX_NICK_LENGTH);
     const key = (url.searchParams.get("key") || "").trim();
+    const sinceParam = Number(url.searchParams.get("since") || 0);
+    const sinceTs = Number.isFinite(sinceParam) && sinceParam > 0 ? sinceParam : 0;
 
     if (!nick || !KEY_RE.test(key)) {
       return jsonResponse({ error: "Thiếu hoặc sai tham số nick/key." }, 400);
@@ -82,6 +116,15 @@ export class ChatRoom extends DurableObject {
       type: "presence_sync",
       presences: Array.from(presencesMap.values())
     }));
+
+    // Gửi bù các tin nhắn bị lỡ trong lúc client rớt mạng / ngủ nền (tối đa 50 tin / 24h)
+    const recent = await this._getRecentMessages();
+    const missed = recent
+      .filter((item) => item.senderKey !== key && item.serverTs > sinceTs)
+      .map((item) => ({ ...item.payload, serverTs: item.serverTs }));
+    if (missed.length > 0) {
+      safeSend(server, JSON.stringify({ type: "sync_msgs", messages: missed }));
+    }
 
     // Thông báo cho các client khác nếu người này mới tham gia (không trùng tab/reconnect)
     if (!alreadyPresent) {
@@ -123,14 +166,21 @@ export class ChatRoom extends DurableObject {
     const { type, id, content, time } = data.payload;
     if ((type !== "text" && type !== "image") || typeof content !== "string") return;
 
+    const serverTs = Date.now();
+    const cleanPayload = {
+      type,
+      id: typeof id === "string" ? id.slice(0, 64) : undefined,
+      content,
+      time: typeof time === "number" ? time : serverTs,
+      serverTs
+    };
+
+    const meta = ws.deserializeAttachment();
+    await this._appendRecentMessage(meta?.key || "", cleanPayload, serverTs);
+
     const outbound = JSON.stringify({
       type: "msg",
-      payload: {
-        type,
-        id: typeof id === "string" ? id.slice(0, 64) : undefined,
-        content,
-        time: typeof time === "number" ? time : Date.now()
-      }
+      payload: cleanPayload
     });
 
     for (const peer of this.ctx.getWebSockets()) {

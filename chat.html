@@ -1245,13 +1245,20 @@ let socket = null;
 let heartbeatTimer = null;
 let pongTimer = null;
 let reconnectTimer = null;
+let reconnectAttempts = 0;
+const WS_BACKOFF_STEPS = [1000, 2000, 4000, 6000, 8000];
 let shouldReconnect = false;
 let hasOpenedChat = false;
 let activeRoomName = '';
 let activeMyKey = '';
 let presencesByKey = new Map();
+let pendingOutbox = [];
+let knownMessageIds = new Set();
+let lastServerTs = 0;
 let isConnected = false;
 const STORAGE_KEY_PREFIX = 'peerchat_';
+const AUTO_CONNECT_KEY = 'peerchat_auto_connect';
+const LAST_TS_KEY_PREFIX = 'peerchat_last_ts_';
 let storageKey = '';
 let lastDateLabel = '';
 let currentThemeMode = 'terminal'; // 'terminal' (OpenCode) or 'normal'
@@ -1601,12 +1608,22 @@ function startConnection() {
   activeRoomName = roomName;
   activeMyKey = myKey;
   storageKey = STORAGE_KEY_PREFIX + roomName;
-  hasOpenedChat = false;
+  pendingOutbox = [];
+  reconnectAttempts = 0;
+  try {
+    lastServerTs = Number(localStorage.getItem(LAST_TS_KEY_PREFIX + roomName) || 0) || 0;
+    localStorage.setItem('peerchat_myNick', myNick);
+    localStorage.setItem('peerchat_peerNick', peerNick);
+    localStorage.setItem(AUTO_CONNECT_KEY, 'true');
+  } catch {
+    lastServerTs = 0;
+  }
   shouldReconnect = true;
 
-  document.getElementById('connect-btn').disabled = true;
-  document.getElementById('status-info').style.display = '';
-  setStatus('connecting', 'Đang kết nối đến máy chủ...');
+  // Mở màn hình chat ngay từ lịch sử localStorage để không bị văng ra màn hình đăng nhập khi PWA reload
+  hasOpenedChat = true;
+  openChatScreen();
+  updateHeaderStatus('connecting', 'Đang kết nối máy chủ...');
 
   closeSocketOnly();
   connectWebSocket();
@@ -1618,13 +1635,15 @@ function connectWebSocket() {
   wsUrl.searchParams.set('room', activeRoomName);
   wsUrl.searchParams.set('nick', myNick);
   wsUrl.searchParams.set('key', activeMyKey);
+  if (lastServerTs > 0) {
+    wsUrl.searchParams.set('since', String(lastServerTs));
+  }
 
   let ws;
   try {
     ws = new WebSocket(wsUrl.toString());
   } catch {
-    setStatus('offline', 'URL máy chủ không hợp lệ');
-    document.getElementById('connect-btn').disabled = false;
+    updateHeaderStatus('offline', 'URL máy chủ không hợp lệ');
     return;
   }
 
@@ -1632,14 +1651,11 @@ function connectWebSocket() {
 
   ws.addEventListener('open', () => {
     if (socket !== ws) return;
+    reconnectAttempts = 0;
     setStatus('online', 'Đã kết nối máy chủ');
     startHeartbeat(ws);
-    if (!hasOpenedChat) {
-      hasOpenedChat = true;
-      openChatScreen();
-    } else {
-      refreshPresence();
-    }
+    flushPendingOutbox(ws);
+    refreshPresence();
   });
 
   ws.addEventListener('message', (event) => {
@@ -1663,6 +1679,8 @@ function connectWebSocket() {
         if (p && p.key && p.nick) presencesByKey.set(p.key, p.nick);
       });
       refreshPresence();
+    } else if (data.type === 'sync_msgs' && Array.isArray(data.messages)) {
+      data.messages.forEach((m) => handleIncoming(m, true));
     } else if (data.type === 'presence_join' && data.key && data.nick) {
       presencesByKey.set(data.key, data.nick);
       if (data.nick === peerNick) {
@@ -1677,7 +1695,7 @@ function connectWebSocket() {
       }
       refreshPresence();
     } else if (data.type === 'msg' && data.payload) {
-      handleIncoming(data.payload);
+      handleIncoming(data.payload, false);
     } else if (data.type === 'error' && data.message) {
       showToast(data.message);
     }
@@ -1691,23 +1709,32 @@ function connectWebSocket() {
 
     if (!shouldReconnect) return;
 
-    if (!hasOpenedChat) {
-      setStatus('offline', 'Không thể kết nối máy chủ, thử lại...');
-      document.getElementById('connect-btn').disabled = false;
-      shouldReconnect = false;
-      return;
-    }
-
+    const delay = WS_BACKOFF_STEPS[Math.min(reconnectAttempts, WS_BACKOFF_STEPS.length - 1)];
+    reconnectAttempts++;
     updateHeaderStatus('connecting', 'Mất kết nối, đang kết nối lại...');
     reconnectTimer = setTimeout(() => {
       if (shouldReconnect) connectWebSocket();
-    }, WS_RECONNECT_MS);
+    }, delay);
   });
 
   ws.addEventListener('error', () => {
     if (socket !== ws) return;
     // 'close' event sẽ chạy ngay sau 'error' để xử lý UI & reconnect
   });
+}
+
+function flushPendingOutbox(ws) {
+  if (!ws || ws.readyState !== WebSocket.OPEN || pendingOutbox.length === 0) return;
+  const queue = pendingOutbox.slice();
+  pendingOutbox = [];
+  for (const wirePayload of queue) {
+    try {
+      ws.send(wirePayload);
+    } catch {
+      pendingOutbox.unshift(wirePayload);
+      break;
+    }
+  }
 }
 
 function sendPingWithWatchdog(ws, timeoutMs) {
@@ -1863,15 +1890,30 @@ function goBack() {
   isConnected = false;
   shouldReconnect = false;
   hasOpenedChat = false;
+  pendingOutbox = [];
+  try { localStorage.removeItem(AUTO_CONNECT_KEY); } catch {}
   closeSocketOnly();
 }
 
 // ===== INCOMING MESSAGES =====
-function handleIncoming(data) {
+function recordServerTs(ts) {
+  if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= lastServerTs) return;
+  lastServerTs = ts;
+  if (activeRoomName) {
+    try { localStorage.setItem(LAST_TS_KEY_PREFIX + activeRoomName, String(lastServerTs)); } catch {}
+  }
+}
+
+function handleIncoming(data, isSync = false) {
   if (!data || !data.type) return;
   if (data.type === 'text' || data.type === 'image') {
+    recordServerTs(data.serverTs);
+    const id = data.id || genId();
+    if (knownMessageIds.has(id)) return;
+    knownMessageIds.add(id);
+
     const msg = {
-      id: data.id || genId(),
+      id,
       from: 'them',
       type: data.type,
       content: data.content,
@@ -1880,26 +1922,39 @@ function handleIncoming(data) {
     saveMessage(msg);
     renderMessage(msg);
     scrollToBottom();
-    notifyIncoming(msg);
+    if (!isSync || document.hidden || !document.hasFocus()) {
+      notifyIncoming(msg);
+    }
   }
 }
 
 // ===== SEND =====
+function sendOrQueueWireMessage(wirePayload) {
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    try {
+      socket.send(wirePayload);
+      return;
+    } catch {
+      // Rơi xuống hàng đợi để gửi lại khi reconnect xong
+    }
+  }
+  pendingOutbox.push(wirePayload);
+  verifyOrReconnectSocket();
+  showToast('Đang kết nối lại, tin sẽ tự gửi ngay...');
+}
+
 function sendText() {
   const textarea = document.getElementById('msg-input');
   const text = textarea.value.trim();
   if (!text) return;
-  if (!isConnected || !socket || socket.readyState !== WebSocket.OPEN) {
-    showToast('Bạn chat chưa kết nối');
-    return;
-  }
 
   const msg = { id: genId(), from: 'me', type: 'text', content: text, time: Date.now() };
+  knownMessageIds.add(msg.id);
   saveMessage(msg);
   renderMessage(msg);
   scrollToBottom();
 
-  socket.send(JSON.stringify({
+  sendOrQueueWireMessage(JSON.stringify({
     type: 'msg',
     payload: { type: 'text', id: msg.id, content: text, time: msg.time }
   }));
@@ -1909,11 +1964,6 @@ function sendText() {
 }
 
 function sendImage(dataUrl) {
-  if (!isConnected || !socket || socket.readyState !== WebSocket.OPEN) {
-    showToast('Bạn chat chưa kết nối');
-    return;
-  }
-
   // Guard: giữ kích thước ảnh gọn để không vượt giới hạn 512 KB của Worker
   if (dataUrl.length > IMG_MAX_B64 * 1.4) {
     showToast('Ảnh quá lớn để gửi, hãy chọn ảnh nhỏ hơn');
@@ -1921,11 +1971,12 @@ function sendImage(dataUrl) {
   }
 
   const msg = { id: genId(), from: 'me', type: 'image', content: dataUrl, time: Date.now() };
+  knownMessageIds.add(msg.id);
   saveMessage(msg);
   renderMessage(msg);
   scrollToBottom();
 
-  socket.send(JSON.stringify({
+  sendOrQueueWireMessage(JSON.stringify({
     type: 'msg',
     payload: { type: 'image', id: msg.id, content: dataUrl, time: msg.time }
   }));
@@ -2060,13 +2111,17 @@ function loadHistory() {
 
 function loadMessages() {
   const history = loadHistory();
+  knownMessageIds = new Set();
   const container = document.getElementById('messages');
   container.innerHTML = '';
   lastDateLabel = '';
   if (history.length === 0) {
     addSystemMsg('Bắt đầu cuộc trò chuyện 👋');
   } else {
-    history.forEach(msg => renderMessage(msg, true));
+    history.forEach(msg => {
+      if (msg && msg.id) knownMessageIds.add(msg.id);
+      renderMessage(msg, true);
+    });
     scrollToBottom(true);
   }
 }
@@ -2232,13 +2287,19 @@ function openCopilotChat() {
 
 // ===== RESTORE SETUP FROM STORAGE =====
 (function() {
-  const saved = localStorage.getItem('peerchat_myNick');
-  const savedPeer = localStorage.getItem('peerchat_peerNick');
+  const saved = (localStorage.getItem('peerchat_myNick') || '').trim();
+  const savedPeer = (localStorage.getItem('peerchat_peerNick') || '').trim();
   if (saved) document.getElementById('my-nick').value = saved;
   if (savedPeer) document.getElementById('peer-nick').value = savedPeer;
 
   // Apply saved theme (default OpenCode), font, and Vietnamese toggle on page load
   initTheme();
+
+  // Tự động vào lại phòng chat nếu PWA bị OS reload/giải phóng bộ nhớ
+  const autoConnect = localStorage.getItem(AUTO_CONNECT_KEY) === 'true';
+  if (autoConnect && saved && savedPeer && saved !== savedPeer) {
+    startConnection();
+  }
 })();
 
 document.getElementById('my-nick').addEventListener('input', function() {
