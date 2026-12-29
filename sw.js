@@ -10,15 +10,34 @@ self.addEventListener('notificationclick', function(event) {
   event.notification.close();
   const targetPath = (event.notification.data && event.notification.data.url) || './chat.html';
   const urlToOpen = new URL(targetPath, self.registration.scope).href;
-  event.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(windowClients => {
-    for (let i = 0; i < windowClients.length; i++) {
-      const client = windowClients[i];
-      if (client.url.startsWith(urlToOpen) || client.url === urlToOpen) {
-        return client.focus();
+  const targetBase = urlToOpen.split('#')[0].split('?')[0];
+
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async windowClients => {
+      // 1. Ưu tiên focus tab/cửa sổ đang mở đúng chat.html
+      for (const client of windowClients) {
+        const clientBase = (client.url || '').split('#')[0].split('?')[0];
+        if (clientBase === targetBase && 'focus' in client) {
+          return client.focus();
+        }
       }
-    }
-    if (clients.openWindow) return clients.openWindow(urlToOpen);
-  }));
+      // 2. Nếu PWA đang mở ở trang khác (ví dụ index.html của Tutor), điều hướng thẳng sang chat.html rồi focus
+      if (windowClients.length > 0) {
+        const client = windowClients[0];
+        if ('navigate' in client) {
+          try {
+            const navigated = await client.navigate(urlToOpen);
+            if (navigated && 'focus' in navigated) return navigated.focus();
+          } catch {}
+        }
+        if ('focus' in client) {
+          return client.focus();
+        }
+      }
+      // 3. Nếu chưa mở cửa sổ nào, mở trực tiếp chat.html
+      if (clients.openWindow) return clients.openWindow(urlToOpen);
+    })
+  );
 });
 
 self.addEventListener('push', function(event) {
