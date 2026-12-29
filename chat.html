@@ -1139,7 +1139,7 @@
           </div>
           <div class="input-toolbar-right">
             <span class="input-hint">Enter ↵</span>
-            <button id="send-btn" title="Gửi" onclick="sendText()">
+            <button id="send-btn" title="Gửi" onmousedown="event.preventDefault()" ontouchend="handleSendTouch(event)" onclick="sendText()">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="12" y1="19" x2="12" y2="5"/>
                 <polyline points="5 12 12 5 19 12"/>
@@ -1178,6 +1178,17 @@
         <span class="switch-slider"></span>
       </span>
     </label>
+
+    <div class="modal-divider"></div>
+
+    <h3>Thông báo</h3>
+    <div class="toggle-option" style="cursor:default">
+      <div class="toggle-option-info">
+        <span class="toggle-option-title">Thông báo tin nhắn</span>
+        <span class="toggle-option-desc" id="notif-status-text">Đang kiểm tra...</span>
+      </div>
+      <button type="button" id="notif-action-btn" onclick="enableAndTestNotifications()" style="padding:6px 12px;border-radius:6px;border:1px solid var(--oc-border-strong,#cbd5e1);background:var(--oc-surface-2,#f1f5f9);color:inherit;font-size:0.75rem;font-weight:600;cursor:pointer;flex-shrink:0;font-family:inherit;">Bật</button>
+    </div>
 
     <div class="modal-divider"></div>
 
@@ -1450,6 +1461,7 @@ function detachEscapeHandler() {
 function toggleThemeModal() {
   const modal = document.getElementById('theme-modal');
   if (modal) {
+    updateNotificationStatusUI();
     modal.classList.add('open');
     attachEscapeHandler();
     // Focus the modal content div for proper screen reader announcement
@@ -1539,9 +1551,101 @@ function updateFavicon(hasUnread) {
   document.getElementById('chat-mask-icon').href = iconPath;
 }
 
-function requestNotificationPermission() {
-  if ('Notification' in window && Notification.permission === 'default') {
-    Notification.requestPermission();
+let swRegPromise = null;
+
+function ensureServiceWorkerRegistration() {
+  if (!('serviceWorker' in navigator)) return Promise.resolve(null);
+  if (!swRegPromise) {
+    swRegPromise = navigator.serviceWorker.getRegistration('./')
+      .then((reg) => reg || navigator.serviceWorker.register('./sw.js'))
+      .catch(() => null);
+  }
+  return swRegPromise;
+}
+
+function updateNotificationStatusUI() {
+  const statusEl = document.getElementById('notif-status-text');
+  const btnEl = document.getElementById('notif-action-btn');
+  if (!statusEl || !btnEl) return;
+  if (!('Notification' in window)) {
+    statusEl.textContent = 'Trình duyệt không hỗ trợ thông báo';
+    btnEl.disabled = true;
+    btnEl.textContent = 'Không hỗ trợ';
+    return;
+  }
+  const perm = Notification.permission;
+  if (perm === 'granted') {
+    statusEl.textContent = 'Đã bật thông báo (dùng Service Worker)';
+    btnEl.disabled = false;
+    btnEl.textContent = 'Gửi thử';
+  } else if (perm === 'denied') {
+    statusEl.textContent = 'Đã bị chặn — hãy bật lại trong cài đặt trình duyệt/app';
+    btnEl.disabled = true;
+    btnEl.textContent = 'Bị chặn';
+  } else {
+    statusEl.textContent = 'Chưa cấp quyền thông báo';
+    btnEl.disabled = false;
+    btnEl.textContent = 'Bật';
+  }
+}
+
+async function requestNotificationPermission() {
+  ensureServiceWorkerRegistration();
+  if (!('Notification' in window)) return 'unsupported';
+  let perm = Notification.permission;
+  if (perm === 'default') {
+    try {
+      perm = await Notification.requestPermission();
+    } catch {
+      perm = Notification.permission;
+    }
+  }
+  updateNotificationStatusUI();
+  return perm;
+}
+
+async function showChatNotification(title, body) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const options = {
+    body: body,
+    icon: './icons/icon.svg',
+    badge: './icons/icon.svg',
+    tag: 'chat-message',
+    renotify: true,
+    vibrate: [150, 80, 150],
+    data: { url: './chat.html' }
+  };
+
+  try {
+    const reg = await ensureServiceWorkerRegistration();
+    if (reg && typeof reg.showNotification === 'function') {
+      await reg.showNotification(title, options);
+      return;
+    }
+  } catch {
+    // Rơi xuống fallback cho trình duyệt desktop không có SW
+  }
+
+  try {
+    const notification = new Notification(title, options);
+    notification.onclick = () => {
+      window.focus();
+      notification.close();
+    };
+  } catch {
+    // Trên Android Chrome, new Notification() bị chặn nếu không qua Service Worker
+  }
+}
+
+async function enableAndTestNotifications() {
+  const perm = await requestNotificationPermission();
+  if (perm === 'granted') {
+    await showChatNotification('Thông báo đã bật ✅', 'Bạn sẽ nhận thông báo khi có tin nhắn mới.');
+    showToast('Đã gửi thông báo thử');
+  } else if (perm === 'denied') {
+    showToast('Thông báo đang bị chặn trong cài đặt trình duyệt');
+  } else {
+    showToast('Chưa cấp quyền thông báo');
   }
 }
 
@@ -1554,20 +1658,8 @@ function notifyIncoming(msg) {
   document.title = '(' + unreadCount + ') ' + BASE_TITLE;
   updateFavicon(true);
 
-  // Show browser/OS notification if permission was granted
-  if ('Notification' in window && Notification.permission === 'granted') {
-    const body = msg.type === 'image' ? '📷 Đã gửi một ảnh' : msg.content;
-    const notification = new Notification(peerNick, {
-      body: body,
-      icon: '/icons/icon.svg',
-      badge: '/icons/icon.svg',
-      tag: 'chat-message',
-    });
-    notification.onclick = () => {
-      window.focus();
-      notification.close();
-    };
-  }
+  const body = msg.type === 'image' ? '📷 Đã gửi một ảnh' : msg.content;
+  showChatNotification(peerNick || 'Tin nhắn mới', body);
 }
 
 // Clear unread indicator when user returns to the page
@@ -1943,10 +2035,18 @@ function sendOrQueueWireMessage(wirePayload) {
   showToast('Đang kết nối lại, tin sẽ tự gửi ngay...');
 }
 
+function handleSendTouch(event) {
+  if (event && event.cancelable) event.preventDefault();
+  sendText();
+}
+
 function sendText() {
   const textarea = document.getElementById('msg-input');
   const text = textarea.value.trim();
-  if (!text) return;
+  if (!text) {
+    try { textarea.focus({ preventScroll: true }); } catch { textarea.focus(); }
+    return;
+  }
 
   const msg = { id: genId(), from: 'me', type: 'text', content: text, time: Date.now() };
   knownMessageIds.add(msg.id);
@@ -1961,6 +2061,7 @@ function sendText() {
 
   textarea.value = '';
   textarea.style.height = '';
+  try { textarea.focus({ preventScroll: true }); } catch { textarea.focus(); }
 }
 
 function sendImage(dataUrl) {
@@ -2294,6 +2395,8 @@ function openCopilotChat() {
 
   // Apply saved theme (default OpenCode), font, and Vietnamese toggle on page load
   initTheme();
+  ensureServiceWorkerRegistration();
+  updateNotificationStatusUI();
 
   // Tự động vào lại phòng chat nếu PWA bị OS reload/giải phóng bộ nhớ
   const autoConnect = localStorage.getItem(AUTO_CONNECT_KEY) === 'true';

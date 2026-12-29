@@ -8,15 +8,16 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('notificationclick', function(event) {
   event.notification.close();
-  const urlToOpen = new URL('/chat.html', self.location).href;
+  const targetPath = (event.notification.data && event.notification.data.url) || './chat.html';
+  const urlToOpen = new URL(targetPath, self.registration.scope).href;
   event.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(windowClients => {
     for (let i = 0; i < windowClients.length; i++) {
       const client = windowClients[i];
-      if (client.url === urlToOpen) {
+      if (client.url.startsWith(urlToOpen) || client.url === urlToOpen) {
         return client.focus();
       }
     }
-    if (clients.openWindow) return clients.openWindow('/chat.html');
+    if (clients.openWindow) return clients.openWindow(urlToOpen);
   }));
 });
 
@@ -26,8 +27,8 @@ self.addEventListener('push', function(event) {
   const title = data.title || 'Tutor Manager';
   const options = {
     body: data.body || '',
-    icon: data.icon || '/icons/icon.svg',
-    badge: data.badge || '/icons/icon.svg',
+    icon: data.icon || './icons/icon.svg',
+    badge: data.badge || './icons/icon.svg',
     data: data,
   };
   event.waitUntil(self.registration.showNotification(title, options));
