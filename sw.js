@@ -1,3 +1,4 @@
+// sw.js v2 — always route chat notification clicks to chat.html
 self.addEventListener('install', event => {
   self.skipWaiting();
 });
@@ -14,27 +15,34 @@ self.addEventListener('notificationclick', function(event) {
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async windowClients => {
-      // 1. Ưu tiên focus tab/cửa sổ đang mở đúng chat.html
+      // 1. Đang mở sẵn chat.html -> focus ngay
       for (const client of windowClients) {
         const clientBase = (client.url || '').split('#')[0].split('?')[0];
         if (clientBase === targetBase && 'focus' in client) {
           return client.focus();
         }
       }
-      // 2. Nếu PWA đang mở ở trang khác (ví dụ index.html của Tutor), điều hướng thẳng sang chat.html rồi focus
+      // 2. Đang mở trang khác (như index.html) -> focus, gửi lệnh OPEN_CHAT, và navigate thẳng sang chat.html
       if (windowClients.length > 0) {
         const client = windowClients[0];
+        if ('focus' in client) {
+          try { await client.focus(); } catch {}
+        }
+        try {
+          client.postMessage({ type: 'OPEN_CHAT', url: urlToOpen });
+        } catch {}
         if ('navigate' in client) {
           try {
             const navigated = await client.navigate(urlToOpen);
             if (navigated && 'focus' in navigated) return navigated.focus();
+            return;
           } catch {}
         }
-        if ('focus' in client) {
-          return client.focus();
-        }
+        // Fallback nếu không navigate được
+        if (clients.openWindow) return clients.openWindow(urlToOpen);
+        return;
       }
-      // 3. Nếu chưa mở cửa sổ nào, mở trực tiếp chat.html
+      // 3. Chưa có cửa sổ nào -> mở trực tiếp chat.html
       if (clients.openWindow) return clients.openWindow(urlToOpen);
     })
   );

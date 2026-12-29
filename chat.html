@@ -1571,9 +1571,12 @@ let swRegPromise = null;
 function ensureServiceWorkerRegistration() {
   if (!('serviceWorker' in navigator)) return Promise.resolve(null);
   if (!swRegPromise) {
-    swRegPromise = navigator.serviceWorker.getRegistration('./')
-      .then((reg) => reg || navigator.serviceWorker.register('./sw.js'))
-      .catch(() => null);
+    swRegPromise = navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        try { reg.update(); } catch {}
+        return reg;
+      })
+      .catch(() => navigator.serviceWorker.getRegistration('./').catch(() => null));
   }
   return swRegPromise;
 }

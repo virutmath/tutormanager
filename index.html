@@ -3505,8 +3505,15 @@ let deferredInstallPrompt = null;
 
 async function registerServiceWorker() {
   if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      if (event.data && event.data.type === 'OPEN_CHAT') {
+        const target = event.data.url || './chat.html';
+        window.location.href = target;
+      }
+    });
     try {
-      const reg = await navigator.serviceWorker.register('./sw.js');
+      const reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+      try { reg.update(); } catch {}
       console.log('ServiceWorker registered', reg);
     } catch (err) {
       console.warn('ServiceWorker registration failed', err);
