@@ -1215,8 +1215,10 @@
 // ===== CLOUDFLARE WORKER WEBSOCKET CONFIG =====
 // Sau khi deploy chat_worker.js (xem CHAT_WORKER.md), cập nhật URL WebSocket nếu khác subdomain/tên Worker
 const CHAT_WS_URL = 'wss://tutormanager-chat.dangtrungkien89.workers.dev/ws';
-const WS_HEARTBEAT_MS = 25000;
-const WS_RECONNECT_MS = 2500;
+const WS_HEARTBEAT_MS = 20000;
+const WS_PONG_TIMEOUT_MS = 6000;
+const WS_RESUME_PONG_TIMEOUT_MS = 3500;
+const WS_RECONNECT_MS = 2000;
 
 // ===== CONSTANTS =====
 const MAX_HISTORY = 500;
@@ -1241,6 +1243,7 @@ const EMOJIS = [
 let myNick = '', peerNick = '';
 let socket = null;
 let heartbeatTimer = null;
+let pongTimer = null;
 let reconnectTimer = null;
 let shouldReconnect = false;
 let hasOpenedChat = false;
@@ -1566,8 +1569,22 @@ function clearUnreadCount() {
   document.title = BASE_TITLE;
   updateFavicon(false);
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) clearUnreadCount(); });
-window.addEventListener('focus', clearUnreadCount);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    clearUnreadCount();
+    verifyOrReconnectSocket();
+  }
+});
+window.addEventListener('focus', () => {
+  clearUnreadCount();
+  verifyOrReconnectSocket();
+});
+window.addEventListener('pageshow', () => {
+  verifyOrReconnectSocket();
+});
+window.addEventListener('online', () => {
+  verifyOrReconnectSocket();
+});
 
 // ===== SETUP =====
 function startConnection() {
@@ -1627,6 +1644,7 @@ function connectWebSocket() {
 
   ws.addEventListener('message', (event) => {
     if (socket !== ws) return;
+    clearPongTimer();
     if (event.data === 'pong') return;
 
     let data;
@@ -1692,16 +1710,61 @@ function connectWebSocket() {
   });
 }
 
+function sendPingWithWatchdog(ws, timeoutMs) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  clearPongTimer();
+  try {
+    ws.send('ping');
+  } catch {
+    forceReconnectSocket();
+    return;
+  }
+  pongTimer = setTimeout(() => {
+    if (socket === ws && shouldReconnect) {
+      // Socket ở trạng thái nửa mở (zombie) sau khi app ngủ nền -> kết nối lại ngay
+      forceReconnectSocket();
+    }
+  }, timeoutMs);
+}
+
+function forceReconnectSocket() {
+  if (!shouldReconnect || !activeRoomName) return;
+  isConnected = false;
+  updateHeaderStatus('connecting', 'Đang kết nối lại...');
+  closeSocketOnly();
+  connectWebSocket();
+}
+
+function verifyOrReconnectSocket() {
+  if (!shouldReconnect || !activeRoomName || !hasOpenedChat) return;
+  if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
+    forceReconnectSocket();
+    return;
+  }
+  if (socket.readyState === WebSocket.OPEN) {
+    // Kiểm tra nhanh xem socket còn sống thật không sau khi chuyển app
+    sendPingWithWatchdog(socket, WS_RESUME_PONG_TIMEOUT_MS);
+  }
+}
+
 function startHeartbeat(ws) {
   stopHeartbeat();
   heartbeatTimer = setInterval(() => {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send('ping');
+    if (socket === ws && ws.readyState === WebSocket.OPEN) {
+      sendPingWithWatchdog(ws, WS_PONG_TIMEOUT_MS);
     }
   }, WS_HEARTBEAT_MS);
 }
 
+function clearPongTimer() {
+  if (pongTimer) {
+    clearTimeout(pongTimer);
+    pongTimer = null;
+  }
+}
+
 function stopHeartbeat() {
+  clearPongTimer();
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer);
     heartbeatTimer = null;
