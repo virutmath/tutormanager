@@ -1000,6 +1000,336 @@
   .terminal-input-prefix { display: none; }
   /* Hide legacy duplicate message time below bubble since it lives in .msg-meta */
   .msg-time { display: none; }
+
+  /* ===== SPLIT WORKSPACE & GOOGLE AI SEARCH PANEL ===== */
+  .chat-workspace {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+  }
+  .chat-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* Tighten wasted horizontal space inside OpenCode mode */
+  .terminal-mode .msg-row,
+  .terminal-mode .date-divider,
+  .terminal-mode .system-msg,
+  .terminal-mode .input-row,
+  .terminal-mode .emoji-row {
+    max-width: 100%;
+  }
+
+  .ai-panel {
+    width: 380px;
+    max-width: 44vw;
+    background: var(--surface);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    min-height: 0;
+    transition: transform 0.2s ease;
+  }
+  .ai-panel.collapsed { display: none; }
+  .terminal-mode .ai-panel {
+    background: var(--oc-surface);
+    border-left: 1px solid var(--oc-border);
+    color: var(--oc-text);
+    font-family: var(--oc-mono);
+  }
+
+  .ai-panel-header {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .terminal-mode .ai-panel-header { border-bottom-color: var(--oc-border); }
+  .ai-panel-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.82rem;
+    font-weight: 600;
+  }
+  .terminal-mode .ai-panel-title { color: var(--oc-accent); }
+  .ai-panel-close {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.9rem;
+  }
+  .terminal-mode .ai-panel-close {
+    border-color: var(--oc-border);
+    color: var(--oc-muted);
+  }
+  .terminal-mode .ai-panel-close:hover {
+    background: var(--oc-surface-2);
+    color: var(--oc-text);
+  }
+
+  .ai-config {
+    border-bottom: 1px solid var(--border);
+    padding: 8px 12px;
+    flex-shrink: 0;
+    font-size: 0.76rem;
+  }
+  .terminal-mode .ai-config { border-bottom-color: var(--oc-border); }
+  .ai-config summary {
+    cursor: pointer;
+    color: var(--text-secondary);
+    font-weight: 500;
+    user-select: none;
+  }
+  .terminal-mode .ai-config summary { color: var(--oc-muted); }
+  .ai-config-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .ai-config-body label {
+    display: block;
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+    margin-bottom: 3px;
+  }
+  .terminal-mode .ai-config-body label { color: var(--oc-muted); }
+  .ai-config-body input[type="password"],
+  .ai-config-body select {
+    width: 100%;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 0.78rem;
+    font-family: inherit;
+    outline: none;
+  }
+  .terminal-mode .ai-config-body input[type="password"],
+  .terminal-mode .ai-config-body select {
+    background: var(--oc-bg);
+    border-color: var(--oc-border);
+    color: var(--oc-text);
+  }
+  .terminal-mode .ai-config-body input[type="password"]:focus,
+  .terminal-mode .ai-config-body select:focus {
+    border-color: var(--oc-accent);
+  }
+  .ai-grounding-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+  }
+  .terminal-mode .ai-grounding-check { color: var(--oc-muted); }
+  .ai-config-note {
+    font-size: 0.68rem;
+    color: var(--text-secondary);
+    line-height: 1.35;
+  }
+  .terminal-mode .ai-config-note { color: var(--oc-dim); }
+
+  .ai-search-form {
+    display: flex;
+    gap: 6px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .terminal-mode .ai-search-form { border-bottom-color: var(--oc-border); }
+  .ai-search-form input {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 0.82rem;
+    font-family: inherit;
+    outline: none;
+  }
+  .terminal-mode .ai-search-form input {
+    background: var(--oc-bg);
+    border-color: var(--oc-border);
+    color: var(--oc-text);
+  }
+  .terminal-mode .ai-search-form input:focus { border-color: var(--oc-accent); }
+  .ai-search-form input::placeholder { color: #94a3b8; }
+  .terminal-mode .ai-search-form input::placeholder { color: var(--oc-dim); }
+  .ai-search-btn {
+    padding: 0 12px;
+    border: none;
+    border-radius: 7px;
+    background: var(--primary);
+    color: #fff;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+    flex-shrink: 0;
+  }
+  .terminal-mode .ai-search-btn {
+    background: var(--oc-accent);
+    color: #141414;
+  }
+  .ai-search-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .ai-results {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+  }
+  .ai-empty {
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+    line-height: 1.5;
+    padding: 10px;
+    border: 1px dashed var(--border);
+    border-radius: 8px;
+  }
+  .terminal-mode .ai-empty {
+    color: var(--oc-muted);
+    border-color: var(--oc-border);
+  }
+  .ai-card {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .terminal-mode .ai-card {
+    background: var(--oc-bg);
+    border-color: var(--oc-border);
+    border-left: 2px solid var(--oc-accent);
+  }
+  .ai-card-query {
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--primary-dark);
+  }
+  .terminal-mode .ai-card-query { color: var(--oc-accent); }
+  .ai-card-answer {
+    font-size: 0.82rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .ai-card-sources {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+  .terminal-mode .ai-card-sources { border-top-color: var(--oc-border); }
+  .ai-card-sources-title {
+    font-size: 0.68rem;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .terminal-mode .ai-card-sources-title { color: var(--oc-dim); }
+  .ai-source-link {
+    font-size: 0.74rem;
+    color: var(--primary-dark);
+    text-decoration: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .terminal-mode .ai-source-link { color: var(--oc-peer); }
+  .ai-source-link:hover { text-decoration: underline; }
+  .ai-card-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding-top: 4px;
+  }
+  .ai-mini-btn {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 0.7rem;
+    cursor: pointer;
+    font-family: inherit;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .terminal-mode .ai-mini-btn {
+    background: var(--oc-surface);
+    border-color: var(--oc-border);
+    color: var(--oc-text);
+  }
+  .terminal-mode .ai-mini-btn:hover {
+    background: var(--oc-surface-2);
+    border-color: var(--oc-border-strong);
+  }
+
+  .ai-footer {
+    padding: 8px 12px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .terminal-mode .ai-footer { border-top-color: var(--oc-border); }
+
+  /* Header button active state when AI panel open */
+  .theme-toggle-btn.is-active {
+    background: rgba(255,255,255,0.28);
+  }
+  .terminal-mode .theme-toggle-btn.is-active {
+    border-color: var(--oc-accent);
+    color: var(--oc-accent);
+    background: var(--oc-accent-dim);
+  }
+
+  /* Mobile: AI panel becomes slide-over drawer */
+  @media (max-width: 900px) {
+    .ai-panel {
+      position: absolute;
+      inset: 0 0 0 auto;
+      width: min(92vw, 380px);
+      max-width: 92vw;
+      z-index: 40;
+      box-shadow: -8px 0 32px rgba(0,0,0,0.45);
+    }
+  }
 </style>
 </head>
 <body>
@@ -1052,6 +1382,13 @@
         <span id="header-status-text">Đang kết nối...</span>
       </div>
     </div>
+    <button class="theme-toggle-btn" id="ai-toggle-btn" aria-label="Mở Google AI Search" onclick="toggleAiPanel()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px;">
+        <circle cx="11" cy="11" r="8"/>
+        <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+      </svg>
+      <span>AI</span>
+    </button>
     <button class="theme-toggle-btn" id="theme-toggle-btn" aria-label="Cài đặt hiển thị" onclick="toggleThemeModal()">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px;">
         <polyline points="4 17 10 11 4 5"/>
@@ -1067,47 +1404,104 @@
     </a>
   </div>
 
-  <div id="messages"></div>
+  <div class="chat-workspace">
+    <div class="chat-main">
+      <div id="messages"></div>
 
-  <div class="chat-bottom">
-    <div class="emoji-row" id="emoji-row"></div>
-    <div class="input-row">
-      <div class="input-box">
-        <textarea id="msg-input" rows="1" placeholder="Nhắn tin..." maxlength="4000"
-          oninput="autoResize(this)"
-          onkeydown="handleKey(event)"></textarea>
-        <div class="input-toolbar">
-          <div class="input-toolbar-left">
-            <span class="terminal-input-prefix" id="terminal-input-prefix"></span>
-            <button class="icon-btn" id="emoji-toggle-btn" title="Emoji" onclick="toggleEmoji()">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="10"/>
-                <path d="M8 14s1.5 2 4 2 4-2 4-2"/>
-                <line x1="9" y1="9" x2="9.01" y2="9"/>
-                <line x1="15" y1="9" x2="15.01" y2="9"/>
-              </svg>
-            </button>
-            <button class="icon-btn" id="img-upload-btn" title="Gửi ảnh" onclick="document.getElementById('file-input').click()">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="2"/>
-                <circle cx="8.5" cy="8.5" r="1.5"/>
-                <polyline points="21 15 16 10 5 21"/>
-              </svg>
-            </button>
-            <input type="file" id="file-input" accept="image/*" onchange="handleFileInput(event)">
-          </div>
-          <div class="input-toolbar-right">
-            <span class="input-hint">Enter ↵</span>
-            <button id="send-btn" title="Gửi" onclick="sendText()">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="12" y1="19" x2="12" y2="5"/>
-                <polyline points="5 12 12 5 19 12"/>
-              </svg>
-            </button>
+      <div class="chat-bottom">
+        <div class="emoji-row" id="emoji-row"></div>
+        <div class="input-row">
+          <div class="input-box">
+            <textarea id="msg-input" rows="1" placeholder="Nhắn tin..." maxlength="4000"
+              oninput="autoResize(this)"
+              onkeydown="handleKey(event)"></textarea>
+            <div class="input-toolbar">
+              <div class="input-toolbar-left">
+                <span class="terminal-input-prefix" id="terminal-input-prefix"></span>
+                <button class="icon-btn" id="emoji-toggle-btn" title="Emoji" onclick="toggleEmoji()">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"/>
+                    <path d="M8 14s1.5 2 4 2 4-2 4-2"/>
+                    <line x1="9" y1="9" x2="9.01" y2="9"/>
+                    <line x1="15" y1="9" x2="15.01" y2="9"/>
+                  </svg>
+                </button>
+                <button class="icon-btn" id="img-upload-btn" title="Gửi ảnh" onclick="document.getElementById('file-input').click()">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="3" width="18" height="18" rx="2"/>
+                    <circle cx="8.5" cy="8.5" r="1.5"/>
+                    <polyline points="21 15 16 10 5 21"/>
+                  </svg>
+                </button>
+                <input type="file" id="file-input" accept="image/*" onchange="handleFileInput(event)">
+              </div>
+              <div class="input-toolbar-right">
+                <span class="input-hint">Enter ↵</span>
+                <button id="send-btn" title="Gửi" onclick="sendText()">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="12" y1="19" x2="12" y2="5"/>
+                    <polyline points="5 12 12 5 19 12"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
     </div>
+
+    <!-- Embedded Google AI Search Side Panel -->
+    <aside class="ai-panel collapsed" id="ai-panel" aria-label="Google AI Search">
+      <div class="ai-panel-header">
+        <div class="ai-panel-title">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px;">
+            <circle cx="11" cy="11" r="8"/>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+          </svg>
+          <span>Google AI Search</span>
+        </div>
+        <button class="ai-panel-close" title="Đóng" onclick="toggleAiPanel(false)">✕</button>
+      </div>
+
+      <details class="ai-config" id="ai-config">
+        <summary>Cấu hình Google AI API key</summary>
+        <div class="ai-config-body">
+          <div>
+            <label for="ai-api-key">Google AI Studio API Key</label>
+            <input type="password" id="ai-api-key" placeholder="AIza..." autocomplete="off" oninput="saveAiConfig()">
+          </div>
+          <div>
+            <label for="ai-model">Model</label>
+            <select id="ai-model" onchange="saveAiConfig()">
+              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite</option>
+              <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
+              <option value="gemini-3.7-flash">Gemini 3.7 Flash</option>
+            </select>
+          </div>
+          <label class="ai-grounding-check" for="ai-use-grounding">
+            <input type="checkbox" id="ai-use-grounding" checked onchange="saveAiConfig()">
+            <span>Bật Google Search trực tiếp (kèm nguồn)</span>
+          </label>
+          <p class="ai-config-note">API key chỉ lưu tạm trong tab hiện tại (dùng chung key với trang Calorie Tracker nếu đã nhập). Không cần API key vẫn bấm được "Mở Google AI ↗".</p>
+        </div>
+      </details>
+
+      <form class="ai-search-form" onsubmit="runAiSearch(event)">
+        <input type="text" id="ai-query-input" placeholder="Tìm nhanh với Google AI..." autocomplete="off">
+        <button type="submit" class="ai-search-btn" id="ai-search-btn">Tìm</button>
+      </form>
+
+      <div class="ai-results" id="ai-results">
+        <div class="ai-empty">
+          Google không cho nhúng trực tiếp trang Google Search bằng iframe. Khung này dùng <strong>Gemini + Google Search</strong> ngay trong giao diện chat để tra cứu nhanh, kèm nguồn và nút <strong>Chèn vào chat</strong>.
+        </div>
+      </div>
+
+      <div class="ai-footer">
+        <button type="button" class="ai-mini-btn" onclick="clearAiResults()">Xóa kết quả</button>
+        <a class="ai-mini-btn" id="ai-google-link" href="https://www.google.com/search?udm=50" target="_blank" rel="noopener noreferrer">Mở Google AI ↗</a>
+      </div>
+    </aside>
   </div>
 </div>
 
@@ -2102,6 +2496,244 @@ function formatDate(ts) {
   return applyTerminalTextConversion(result);
 }
 
+// ===== GOOGLE AI SEARCH PANEL =====
+const AI_GOOGLE_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const AI_API_KEY_SESSION = 'calo_logger_api_key'; // Dùng chung key tạm trong tab với calorie_tracker.html
+const AI_MODEL_STORAGE = 'peerchat_ai_model';
+const AI_GROUNDING_STORAGE = 'peerchat_ai_grounding';
+const AI_PANEL_OPEN_STORAGE = 'peerchat_ai_panel_open';
+
+function initAiPanel() {
+  const keyInput = document.getElementById('ai-api-key');
+  const modelSelect = document.getElementById('ai-model');
+  const groundingCheck = document.getElementById('ai-use-grounding');
+  const queryInput = document.getElementById('ai-query-input');
+
+  try {
+    if (keyInput) keyInput.value = sessionStorage.getItem(AI_API_KEY_SESSION) || '';
+    const savedModel = localStorage.getItem(AI_MODEL_STORAGE);
+    if (modelSelect && savedModel) modelSelect.value = savedModel;
+    const savedGrounding = localStorage.getItem(AI_GROUNDING_STORAGE);
+    if (groundingCheck && savedGrounding !== null) groundingCheck.checked = savedGrounding === 'true';
+  } catch {}
+
+  if (queryInput) {
+    queryInput.addEventListener('input', () => updateGoogleAiLink(queryInput.value.trim()));
+  }
+
+  // Trên màn hình rộng, tự mở panel bên phải nếu người dùng chưa chủ động đóng
+  let savedOpen = null;
+  try { savedOpen = localStorage.getItem(AI_PANEL_OPEN_STORAGE); } catch {}
+  const shouldOpen = savedOpen !== null ? savedOpen === 'true' : window.innerWidth >= 960;
+  toggleAiPanel(shouldOpen, false);
+}
+
+function toggleAiPanel(forceState, persist = true) {
+  const panel = document.getElementById('ai-panel');
+  const btn = document.getElementById('ai-toggle-btn');
+  if (!panel) return;
+  const isCurrentlyClosed = panel.classList.contains('collapsed');
+  const nextOpen = typeof forceState === 'boolean' ? forceState : isCurrentlyClosed;
+  panel.classList.toggle('collapsed', !nextOpen);
+  if (btn) btn.classList.toggle('is-active', nextOpen);
+  if (persist) {
+    try { localStorage.setItem(AI_PANEL_OPEN_STORAGE, String(nextOpen)); } catch {}
+  }
+}
+
+function saveAiConfig() {
+  const keyInput = document.getElementById('ai-api-key');
+  const modelSelect = document.getElementById('ai-model');
+  const groundingCheck = document.getElementById('ai-use-grounding');
+  try {
+    if (keyInput) {
+      const val = keyInput.value.trim();
+      if (val) sessionStorage.setItem(AI_API_KEY_SESSION, val);
+      else sessionStorage.removeItem(AI_API_KEY_SESSION);
+    }
+    if (modelSelect) localStorage.setItem(AI_MODEL_STORAGE, modelSelect.value);
+    if (groundingCheck) localStorage.setItem(AI_GROUNDING_STORAGE, String(groundingCheck.checked));
+  } catch {}
+}
+
+function updateGoogleAiLink(query) {
+  const link = document.getElementById('ai-google-link');
+  if (!link) return;
+  const url = new URL('https://www.google.com/search');
+  url.searchParams.set('udm', '50');
+  if (query) url.searchParams.set('q', query);
+  link.href = url.toString();
+}
+
+function clearAiResults() {
+  const results = document.getElementById('ai-results');
+  if (!results) return;
+  results.innerHTML = '';
+  const empty = document.createElement('div');
+  empty.className = 'ai-empty';
+  empty.textContent = 'Nhập câu hỏi để tra cứu bằng Gemini + Google Search ngay trong màn hình chat.';
+  results.appendChild(empty);
+}
+
+async function runAiSearch(event) {
+  event.preventDefault();
+  const queryInput = document.getElementById('ai-query-input');
+  const btn = document.getElementById('ai-search-btn');
+  const keyInput = document.getElementById('ai-api-key');
+  const modelSelect = document.getElementById('ai-model');
+  const groundingCheck = document.getElementById('ai-use-grounding');
+  const configDetails = document.getElementById('ai-config');
+
+  const query = (queryInput?.value || '').trim();
+  if (!query) return;
+  updateGoogleAiLink(query);
+
+  const apiKey = (keyInput?.value || '').trim();
+  if (!apiKey) {
+    if (configDetails) configDetails.open = true;
+    showToast('Nhập Google AI Studio API key để tìm ngay trong khung');
+    keyInput?.focus();
+    return;
+  }
+
+  const model = modelSelect?.value || 'gemini-3.5-flash-lite';
+  const useGrounding = groundingCheck ? groundingCheck.checked : true;
+
+  btn.disabled = true;
+  btn.textContent = '...';
+  const results = document.getElementById('ai-results');
+  const emptyEl = results?.querySelector('.ai-empty');
+  if (emptyEl) emptyEl.remove();
+
+  const card = document.createElement('div');
+  card.className = 'ai-card';
+  const qEl = document.createElement('div');
+  qEl.className = 'ai-card-query';
+  qEl.textContent = '> ' + query;
+  const aEl = document.createElement('div');
+  aEl.className = 'ai-card-answer';
+  aEl.textContent = 'Đang tìm kiếm...';
+  card.appendChild(qEl);
+  card.appendChild(aEl);
+  results.prepend(card);
+
+  try {
+    const body = {
+      contents: [{
+        role: 'user',
+        parts: [{ text: `Trả lời ngắn gọn, rõ ràng bằng tiếng Việt cho truy vấn sau:\n${query}` }]
+      }]
+    };
+    if (useGrounding) {
+      body.tools = [{ google_search: {} }];
+    }
+
+    const res = await fetch(
+      `${AI_GOOGLE_API_BASE}/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
+        body: JSON.stringify(body)
+      }
+    );
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const errMsg = data?.error?.message || `HTTP ${res.status}`;
+      throw new Error(errMsg);
+    }
+
+    const candidate = data?.candidates?.[0];
+    const parts = candidate?.content?.parts || [];
+    const answerText = parts.map(p => p.text || '').join('').trim() || '(Không có nội dung trả về)';
+    aEl.textContent = answerText;
+
+    // Nguồn tham khảo từ Google Search Grounding (nếu có)
+    const chunks = candidate?.groundingMetadata?.groundingChunks || [];
+    const sources = [];
+    const seen = new Set();
+    chunks.forEach(c => {
+      const web = c?.web;
+      if (web?.uri && !seen.has(web.uri)) {
+        seen.add(web.uri);
+        sources.push({ uri: web.uri, title: web.title || web.uri });
+      }
+    });
+    if (sources.length > 0) {
+      const srcWrap = document.createElement('div');
+      srcWrap.className = 'ai-card-sources';
+      const srcTitle = document.createElement('div');
+      srcTitle.className = 'ai-card-sources-title';
+      srcTitle.textContent = 'Nguồn';
+      srcWrap.appendChild(srcTitle);
+      sources.slice(0, 5).forEach(s => {
+        const a = document.createElement('a');
+        a.className = 'ai-source-link';
+        a.href = s.uri;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = '↗ ' + s.title;
+        srcWrap.appendChild(a);
+      });
+      card.appendChild(srcWrap);
+    }
+
+    // Nút thao tác nhanh: chèn vào ô chat / sao chép / mở Google AI
+    const actions = document.createElement('div');
+    actions.className = 'ai-card-actions';
+
+    const insertBtn = document.createElement('button');
+    insertBtn.type = 'button';
+    insertBtn.className = 'ai-mini-btn';
+    insertBtn.textContent = 'Chèn vào chat';
+    insertBtn.onclick = () => {
+      const ta = document.getElementById('msg-input');
+      if (!ta) return;
+      const snippet = `[Tìm: ${query}]\n${answerText}`;
+      ta.value = ta.value ? ta.value + '\n' + snippet : snippet;
+      autoResize(ta);
+      ta.focus();
+      if (window.innerWidth <= 900) toggleAiPanel(false);
+    };
+    actions.appendChild(insertBtn);
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'ai-mini-btn';
+    copyBtn.textContent = 'Sao chép';
+    copyBtn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(answerText);
+        showToast('Đã sao chép kết quả');
+      } catch {
+        showToast('Không thể sao chép');
+      }
+    };
+    actions.appendChild(copyBtn);
+
+    const openLink = document.createElement('a');
+    openLink.className = 'ai-mini-btn';
+    const gUrl = new URL('https://www.google.com/search');
+    gUrl.searchParams.set('udm', '50');
+    gUrl.searchParams.set('q', query);
+    openLink.href = gUrl.toString();
+    openLink.target = '_blank';
+    openLink.rel = 'noopener noreferrer';
+    openLink.textContent = 'Google AI ↗';
+    actions.appendChild(openLink);
+
+    card.appendChild(actions);
+  } catch (err) {
+    aEl.textContent = `Lỗi: ${err?.message || 'Không thể kết nối Google AI.'}`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Tìm';
+  }
+}
+
 // ===== RESTORE SETUP FROM STORAGE =====
 (function() {
   const saved = localStorage.getItem('peerchat_myNick');
@@ -2109,8 +2741,9 @@ function formatDate(ts) {
   if (saved) document.getElementById('my-nick').value = saved;
   if (savedPeer) document.getElementById('peer-nick').value = savedPeer;
 
-  // Apply saved theme (default OpenCode), font, and Vietnamese toggle on page load
+  // Apply saved theme (default OpenCode), font, Vietnamese toggle, and AI panel on page load
   initTheme();
+  initAiPanel();
 })();
 
 document.getElementById('my-nick').addEventListener('input', function() {
