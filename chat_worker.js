@@ -5,6 +5,14 @@ const ROOM_NAME_RE = /^[a-zA-Z0-9_-]{3,120}$/;
 const KEY_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const MAX_NICK_LENGTH = 60;
 
+const RECENT_MSGS_KEY = "recent_msgs";
+const PUSH_SUBS_KEY = "push_subs";
+const MAX_RECENT_MESSAGES = 50;
+const MAX_BUFFER_BYTES = 1200 * 1024; // ~1.2 MB (an toàn dưới giới hạn 2 MB/key của DO)
+const MESSAGE_TTL_MS = 24 * 60 * 60 * 1000; // 24 giờ
+
+const textEncoder = new TextEncoder();
+
 function jsonResponse(body, status, headers = {}) {
   return new Response(JSON.stringify(body), {
     status,
@@ -16,17 +24,34 @@ function jsonResponse(body, status, headers = {}) {
   });
 }
 
-function isOriginAllowed(origin, allowedOriginEnv) {
-  if (!allowedOriginEnv) return false;
-  const allowedList = allowedOriginEnv
+function getAllowedOrigins(allowedOriginEnv) {
+  if (!allowedOriginEnv) return [];
+  return allowedOriginEnv
     .split(",")
     .map((item) => item.trim().replace(/\/+$/, ""))
     .filter(Boolean);
+}
+
+function isOriginAllowed(origin, allowedOriginEnv) {
+  const allowedList = getAllowedOrigins(allowedOriginEnv);
   if (allowedList.length === 0) return false;
   if (allowedList.includes("*")) return true;
   if (!origin) return false;
   const normalizedOrigin = origin.trim().replace(/\/+$/, "");
   return allowedList.includes(normalizedOrigin);
+}
+
+function corsHeaders(origin, allowedOriginEnv) {
+  if (!isOriginAllowed(origin, allowedOriginEnv)) return {};
+  const allowedList = getAllowedOrigins(allowedOriginEnv);
+  const allowOrigin = allowedList.includes("*") ? "*" : origin.trim().replace(/\/+$/, "");
+  return {
+    "Access-Control-Allow-Origin": allowOrigin,
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Max-Age": "86400",
+    "Vary": "Origin"
+  };
 }
 
 function safeSend(ws, data) {
@@ -37,10 +62,173 @@ function safeSend(ws, data) {
   }
 }
 
-const RECENT_MSGS_KEY = "recent_msgs";
-const MAX_RECENT_MESSAGES = 50;
-const MAX_BUFFER_BYTES = 1200 * 1024; // ~1.2 MB (an toàn dưới giới hạn 2 MB/key của DO)
-const MESSAGE_TTL_MS = 24 * 60 * 60 * 1000; // 24 giờ
+// ===== WEB PUSH (VAPID ES256 + RFC 8291 aes128gcm) — ZERO DEPENDENCIES =====
+function base64UrlEncode(input) {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlDecode(str) {
+  const clean = String(str || "").trim().replace(/-/g, "+").replace(/_/g, "/");
+  const padded = clean + "=".repeat((4 - (clean.length % 4)) % 4);
+  const binary = atob(padded);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function concatBytes(...arrays) {
+  const total = arrays.reduce((sum, a) => sum + a.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const a of arrays) {
+    out.set(a, offset);
+    offset += a.length;
+  }
+  return out;
+}
+
+async function hmacSha256(keyBytes, dataBytes) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    keyBytes,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, dataBytes);
+  return new Uint8Array(sig);
+}
+
+async function createVapidAuthHeader(endpoint, publicKeyB64, privateKeyB64, subject) {
+  const pubBytes = base64UrlDecode(publicKeyB64);
+  if (pubBytes.length !== 65 || pubBytes[0] !== 0x04) {
+    throw new Error("VAPID_PUBLIC_KEY không hợp lệ (cần P-256 uncompressed 65 bytes).");
+  }
+  const privBytes = base64UrlDecode(privateKeyB64);
+  if (privBytes.length !== 32) {
+    throw new Error("VAPID_PRIVATE_KEY không hợp lệ (cần 32 bytes base64url).");
+  }
+
+  const jwk = {
+    kty: "EC",
+    crv: "P-256",
+    x: base64UrlEncode(pubBytes.slice(1, 33)),
+    y: base64UrlEncode(pubBytes.slice(33, 65)),
+    d: base64UrlEncode(privBytes)
+  };
+  const signingKey = await crypto.subtle.importKey(
+    "jwk",
+    jwk,
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["sign"]
+  );
+
+  const origin = new URL(endpoint).origin;
+  const header = base64UrlEncode(textEncoder.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const claims = base64UrlEncode(textEncoder.encode(JSON.stringify({
+    aud: origin,
+    exp: Math.floor(Date.now() / 1000) + 12 * 3600,
+    sub: subject || "mailto:admin@tutormanager.local"
+  })));
+  const unsigned = `${header}.${claims}`;
+  const sig = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    signingKey,
+    textEncoder.encode(unsigned)
+  );
+  const jwt = `${unsigned}.${base64UrlEncode(new Uint8Array(sig))}`;
+  return `vapid t=${jwt}, k=${publicKeyB64}`;
+}
+
+async function encryptWebPushPayload(payloadString, p256dhB64, authB64) {
+  const uaPublicBytes = base64UrlDecode(p256dhB64);
+  const authSecret = base64UrlDecode(authB64);
+  const uaPublicKey = await crypto.subtle.importKey(
+    "raw",
+    uaPublicBytes,
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    []
+  );
+
+  const asKeyPair = await crypto.subtle.generateKey(
+    { name: "ECDH", namedCurve: "P-256" },
+    true,
+    ["deriveBits"]
+  );
+  const asPublicBytes = new Uint8Array(await crypto.subtle.exportKey("raw", asKeyPair.publicKey));
+  const ecdhSecret = new Uint8Array(
+    await crypto.subtle.deriveBits({ name: "ECDH", public: uaPublicKey }, asKeyPair.privateKey, 256)
+  );
+
+  // RFC 8291 key schedule
+  const prkKey = await hmacSha256(authSecret, ecdhSecret);
+  const keyInfo = concatBytes(textEncoder.encode("WebPush: info\0"), uaPublicBytes, asPublicBytes);
+  const ikm = (await hmacSha256(prkKey, concatBytes(keyInfo, new Uint8Array([1])))).slice(0, 32);
+
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const prk = await hmacSha256(salt, ikm);
+  const cek = (await hmacSha256(prk, textEncoder.encode("Content-Encoding: aes128gcm\0\x01"))).slice(0, 16);
+  const nonce = (await hmacSha256(prk, textEncoder.encode("Content-Encoding: nonce\0\x01"))).slice(0, 12);
+
+  const contentKey = await crypto.subtle.importKey("raw", cek, { name: "AES-GCM" }, false, ["encrypt"]);
+  const plaintext = concatBytes(textEncoder.encode(payloadString), new Uint8Array([2])); // final record delimiter
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, contentKey, plaintext)
+  );
+
+  // Header: salt(16) || rs(4 BE = 4096) || idlen(1 = 65) || asPublicBytes(65)
+  const rsBytes = new Uint8Array([0x00, 0x00, 0x10, 0x00]);
+  const idLen = new Uint8Array([asPublicBytes.length]);
+  return concatBytes(salt, rsBytes, idLen, asPublicBytes, ciphertext);
+}
+
+async function sendWebPushNotification(subscription, payloadObj, env) {
+  const publicKey = (env.VAPID_PUBLIC_KEY || "").trim();
+  const privateKey = (env.VAPID_PRIVATE_KEY || "").trim();
+  if (!publicKey || !privateKey) return { ok: false, skipped: true };
+
+  if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
+    return { ok: false, expired: true };
+  }
+
+  const body = await encryptWebPushPayload(
+    JSON.stringify(payloadObj),
+    subscription.keys.p256dh,
+    subscription.keys.auth
+  );
+  const authorization = await createVapidAuthHeader(
+    subscription.endpoint,
+    publicKey,
+    privateKey,
+    (env.VAPID_SUBJECT || "").trim()
+  );
+
+  const res = await fetch(subscription.endpoint, {
+    method: "POST",
+    headers: {
+      "Authorization": authorization,
+      "Content-Encoding": "aes128gcm",
+      "Content-Type": "application/octet-stream",
+      "TTL": "86400",
+      "Urgency": "high"
+    },
+    body
+  });
+  return {
+    ok: res.ok,
+    status: res.status,
+    expired: res.status === 404 || res.status === 410
+  };
+}
 
 export class ChatRoom extends DurableObject {
   constructor(ctx, env) {
@@ -76,12 +264,97 @@ export class ChatRoom extends DurableObject {
     }
   }
 
+  async _getPushSubs() {
+    try {
+      const subs = await this.ctx.storage.get(PUSH_SUBS_KEY);
+      return subs && typeof subs === "object" ? subs : {};
+    } catch {
+      return {};
+    }
+  }
+
+  async _notifyOfflinePeers(senderKey, senderNick, payload, onlineKeys) {
+    if (!this.env.VAPID_PUBLIC_KEY || !this.env.VAPID_PRIVATE_KEY) return;
+    const subs = await this._getPushSubs();
+    const keys = Object.keys(subs);
+    if (keys.length === 0) return;
+
+    const preview = payload.type === "image"
+      ? "📷 Đã gửi một ảnh"
+      : String(payload.content || "").slice(0, 140);
+    const pushPayload = {
+      title: senderNick || "Tin nhắn mới",
+      body: preview,
+      icon: "./icons/icon.svg",
+      badge: "./icons/icon.svg",
+      url: "./chat.html",
+      tag: "chat-message"
+    };
+
+    let dirty = false;
+    for (const subKey of keys) {
+      if (subKey === senderKey || onlineKeys.has(subKey)) continue;
+      try {
+        const result = await sendWebPushNotification(subs[subKey], pushPayload, this.env);
+        if (result.expired) {
+          delete subs[subKey];
+          dirty = true;
+        }
+      } catch {
+        // Không làm ảnh hưởng phiên chat nếu dịch vụ push tạm lỗi
+      }
+    }
+    if (dirty) {
+      try { await this.ctx.storage.put(PUSH_SUBS_KEY, subs); } catch {}
+    }
+  }
+
   async fetch(request) {
+    const url = new URL(request.url);
+
+    if (url.pathname === "/push/subscribe" && request.method === "POST") {
+      let body;
+      try { body = await request.json(); } catch { return jsonResponse({ error: "JSON không hợp lệ." }, 400); }
+      const key = String(body?.key || "").trim();
+      const nick = String(body?.nick || "").trim().slice(0, MAX_NICK_LENGTH);
+      const sub = body?.subscription;
+      if (!KEY_RE.test(key) || !sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) {
+        return jsonResponse({ error: "Subscription không hợp lệ." }, 400);
+      }
+      if (!String(sub.endpoint).startsWith("https://")) {
+        return jsonResponse({ error: "Endpoint push phải dùng HTTPS." }, 400);
+      }
+      const subs = await this._getPushSubs();
+      subs[key] = {
+        endpoint: String(sub.endpoint),
+        keys: {
+          p256dh: String(sub.keys.p256dh),
+          auth: String(sub.keys.auth)
+        },
+        nick,
+        updatedAt: Date.now()
+      };
+      await this.ctx.storage.put(PUSH_SUBS_KEY, subs);
+      return jsonResponse({ ok: true }, 200);
+    }
+
+    if (url.pathname === "/push/unsubscribe" && request.method === "POST") {
+      let body;
+      try { body = await request.json(); } catch { return jsonResponse({ error: "JSON không hợp lệ." }, 400); }
+      const key = String(body?.key || "").trim();
+      if (!KEY_RE.test(key)) return jsonResponse({ error: "Key không hợp lệ." }, 400);
+      const subs = await this._getPushSubs();
+      if (subs[key]) {
+        delete subs[key];
+        await this.ctx.storage.put(PUSH_SUBS_KEY, subs);
+      }
+      return jsonResponse({ ok: true }, 200);
+    }
+
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("Expected WebSocket upgrade", { status: 426 });
     }
 
-    const url = new URL(request.url);
     const nick = (url.searchParams.get("nick") || "").trim().slice(0, MAX_NICK_LENGTH);
     const key = (url.searchParams.get("key") || "").trim();
     const sinceParam = Number(url.searchParams.get("since") || 0);
@@ -176,18 +449,26 @@ export class ChatRoom extends DurableObject {
     };
 
     const meta = ws.deserializeAttachment();
-    await this._appendRecentMessage(meta?.key || "", cleanPayload, serverTs);
+    const senderKey = meta?.key || "";
+    const senderNick = meta?.nick || "";
+    await this._appendRecentMessage(senderKey, cleanPayload, serverTs);
 
     const outbound = JSON.stringify({
       type: "msg",
       payload: cleanPayload
     });
 
+    const onlineKeys = new Set();
     for (const peer of this.ctx.getWebSockets()) {
       if (peer !== ws) {
+        const peerMeta = peer.deserializeAttachment();
+        if (peerMeta?.key) onlineKeys.add(peerMeta.key);
         safeSend(peer, outbound);
       }
     }
+
+    // Gửi Web Push ngầm cho người đang offline/đã tắt PWA
+    this.ctx.waitUntil(this._notifyOfflinePeers(senderKey, senderNick, cleanPayload, onlineKeys));
   }
 
   async webSocketClose(ws, code, reason) {
@@ -232,23 +513,59 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/health") {
-      return jsonResponse({ ok: true, service: "tutormanager-chat" }, 200);
+      const pushEnabled = Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY);
+      return jsonResponse({ ok: true, service: "tutormanager-chat", pushEnabled }, 200);
+    }
+
+    const allowedOriginEnv = typeof env.ALLOWED_ORIGIN === "string" ? env.ALLOWED_ORIGIN.trim() : "";
+    const origin = request.headers.get("Origin") || "";
+    const headers = corsHeaders(origin, allowedOriginEnv);
+
+    if (request.method === "OPTIONS") {
+      if (!allowedOriginEnv) return jsonResponse({ error: "Worker chưa cấu hình ALLOWED_ORIGIN." }, 500);
+      if (!headers["Access-Control-Allow-Origin"]) return jsonResponse({ error: "Origin không được phép." }, 403);
+      return new Response(null, { status: 204, headers });
+    }
+
+    if (url.pathname === "/push/vapid-public-key" && request.method === "GET") {
+      if (!allowedOriginEnv) return jsonResponse({ error: "Worker chưa cấu hình ALLOWED_ORIGIN." }, 500);
+      if (!headers["Access-Control-Allow-Origin"]) return jsonResponse({ error: "Origin không được phép." }, 403);
+      const publicKey = (env.VAPID_PUBLIC_KEY || "").trim();
+      const enabled = Boolean(publicKey && (env.VAPID_PRIVATE_KEY || "").trim());
+      return jsonResponse({ enabled, publicKey: enabled ? publicKey : null }, 200, headers);
+    }
+
+    if ((url.pathname === "/push/subscribe" || url.pathname === "/push/unsubscribe") && request.method === "POST") {
+      if (!allowedOriginEnv) return jsonResponse({ error: "Worker chưa cấu hình ALLOWED_ORIGIN." }, 500);
+      if (!headers["Access-Control-Allow-Origin"]) return jsonResponse({ error: "Origin không được phép." }, 403);
+      let body;
+      try { body = await request.clone().json(); } catch { return jsonResponse({ error: "JSON không hợp lệ." }, 400, headers); }
+      const room = String(body?.room || "").trim();
+      if (!ROOM_NAME_RE.test(room)) return jsonResponse({ error: "Tên phòng không hợp lệ." }, 400, headers);
+      const id = env.CHAT_ROOMS.idFromName(room);
+      const stub = env.CHAT_ROOMS.get(id);
+      const res = await stub.fetch(request);
+      const text = await res.text();
+      return new Response(text, {
+        status: res.status,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+          ...headers
+        }
+      });
     }
 
     if (url.pathname !== "/ws") {
       return jsonResponse({ error: "Không tìm thấy endpoint." }, 404);
     }
 
-    const allowedOriginEnv = typeof env.ALLOWED_ORIGIN === "string" ? env.ALLOWED_ORIGIN.trim() : "";
     if (!allowedOriginEnv) {
       return jsonResponse({ error: "Worker chưa cấu hình ALLOWED_ORIGIN." }, 500);
     }
-
-    const origin = request.headers.get("Origin") || "";
     if (!isOriginAllowed(origin, allowedOriginEnv)) {
       return jsonResponse({ error: "Origin không được phép." }, 403);
     }
-
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return jsonResponse({ error: "Chỉ hỗ trợ kết nối WebSocket." }, 426);
     }

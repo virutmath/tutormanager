@@ -24,12 +24,15 @@ self.addEventListener('notificationclick', function(event) {
 self.addEventListener('push', function(event) {
   let data = {};
   try { data = event.data.json(); } catch (e) { try { data = { body: event.data.text() }; } catch (e2) { data = {}; } }
-  const title = data.title || 'Tutor Manager';
+  const title = data.title || 'Tin nhắn mới';
   const options = {
     body: data.body || '',
     icon: data.icon || './icons/icon.svg',
     badge: data.badge || './icons/icon.svg',
-    data: data,
+    tag: data.tag || 'chat-message',
+    renotify: true,
+    vibrate: [150, 80, 150],
+    data: { url: data.url || './chat.html', ...data },
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });

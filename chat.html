@@ -1637,11 +1637,73 @@ async function showChatNotification(title, body) {
   }
 }
 
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+function getChatApiBase() {
+  return CHAT_WS_URL.replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:').replace(/\/ws\/?$/i, '');
+}
+
+let pushSyncInFlight = false;
+async function syncWebPushSubscription() {
+  if (pushSyncInFlight) return false;
+  if (!activeRoomName || !activeMyKey || !myNick) return false;
+  if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+
+  pushSyncInFlight = true;
+  try {
+    const apiBase = getChatApiBase();
+    const keyRes = await fetch(`${apiBase}/push/vapid-public-key`);
+    if (!keyRes.ok) return false;
+    const keyData = await keyRes.json();
+    if (!keyData || !keyData.enabled || !keyData.publicKey) return false;
+
+    const reg = await ensureServiceWorkerRegistration();
+    if (!reg || !reg.pushManager) return false;
+
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(keyData.publicKey)
+      });
+    }
+    const subRes = await fetch(`${apiBase}/push/subscribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        room: activeRoomName,
+        key: activeMyKey,
+        nick: myNick,
+        subscription: sub.toJSON()
+      })
+    });
+    return subRes.ok;
+  } catch {
+    return false;
+  } finally {
+    pushSyncInFlight = false;
+  }
+}
+
 async function enableAndTestNotifications() {
   const perm = await requestNotificationPermission();
   if (perm === 'granted') {
-    await showChatNotification('Thông báo đã bật ✅', 'Bạn sẽ nhận thông báo khi có tin nhắn mới.');
-    showToast('Đã gửi thông báo thử');
+    const pushed = await syncWebPushSubscription();
+    await showChatNotification(
+      'Thông báo đã bật ✅',
+      pushed
+        ? 'Web Push nền đã kích hoạt — vẫn nhận thông báo khi khóa màn hình.'
+        : 'Bạn sẽ nhận thông báo khi có tin nhắn mới.'
+    );
+    showToast(pushed ? 'Đã bật Web Push nền & gửi thử' : 'Đã gửi thông báo thử');
   } else if (perm === 'denied') {
     showToast('Thông báo đang bị chặn trong cài đặt trình duyệt');
   } else {
@@ -1747,6 +1809,7 @@ function connectWebSocket() {
     setStatus('online', 'Đã kết nối máy chủ');
     startHeartbeat(ws);
     flushPendingOutbox(ws);
+    syncWebPushSubscription();
     refreshPresence();
   });
 
