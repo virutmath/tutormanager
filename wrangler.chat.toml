@@ -1,0 +1,16 @@
+name = "tutormanager-chat"
+main = "chat_worker.js"
+compatibility_date = "2025-05-01"
+
+[vars]
+# Cho phép nhiều origin cách nhau bằng dấu phẩy (không có dấu "/" ở cuối).
+ALLOWED_ORIGIN = "https://virutmath.github.io"
+
+[[durable_objects.bindings]]
+name = "CHAT_ROOMS"
+class_name = "ChatRoom"
+
+[[migrations]]
+tag = "v1"
+# Bắt buộc dùng new_sqlite_classes cho gói Workers Free
+new_sqlite_classes = ["ChatRoom"]

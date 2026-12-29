@@ -846,18 +846,17 @@
 <!-- Toast -->
 <div id="toast"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
-// ===== SUPABASE CONFIG =====
-// 1. Vào project Supabase > Settings > API, copy "Project URL" và "anon public" key vào đây
-// 2. Vào Realtime > Configuration, đảm bảo Broadcast và Presence đã được bật
-const SUPABASE_URL = 'https://ihnysophoizwiuddivbw.supabase.co';
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imlobnlzb3Bob2l6d2l1ZGRpdmJ3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4MzgxMzMsImV4cCI6MjA5MjQxNDEzM30.3d8wh7m-Pnu-CNP2T-Qh3XwrDIbduddI9lpVDRqQpjM';
+// ===== CLOUDFLARE WORKER WEBSOCKET CONFIG =====
+// Sau khi deploy chat_worker.js (xem CHAT_WORKER.md), cập nhật URL WebSocket nếu khác subdomain/tên Worker
+const CHAT_WS_URL = 'wss://tutormanager-chat.dangtrungkien89.workers.dev/ws';
+const WS_HEARTBEAT_MS = 25000;
+const WS_RECONNECT_MS = 2500;
 
 // ===== CONSTANTS =====
 const MAX_HISTORY = 500;
 const MAX_STORAGE_BYTES = 4 * 1024 * 1024; // 4 MB
-// Giới hạn ảnh gửi qua Supabase Broadcast (~200 KB sau base64 overhead)
+// Giới hạn ảnh gửi qua WebSocket (~200 KB trước base64 overhead, dưới mức 512 KB của Worker)
 const IMG_MAX_PX = 800;
 const IMG_QUALITY = 0.72;
 const IMG_MAX_B64 = 200 * 1024;
@@ -873,12 +872,16 @@ const EMOJIS = [
   '🌈','⚡','🌙','☀️','❄️','🍕','🍔','🍜','🍰','🎂','🍺','☕','🧋','🥤','🍹'
 ];
 
-// ===== SUPABASE CLIENT =====
-const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-
 // ===== STATE =====
 let myNick = '', peerNick = '';
-let channel = null;
+let socket = null;
+let heartbeatTimer = null;
+let reconnectTimer = null;
+let shouldReconnect = false;
+let hasOpenedChat = false;
+let activeRoomName = '';
+let activeMyKey = '';
+let presencesByKey = new Map();
 let isConnected = false;
 const STORAGE_KEY_PREFIX = 'peerchat_';
 let storageKey = '';
@@ -1184,59 +1187,150 @@ function startConnection() {
   // Derive a stable channel name from both nicks (same regardless of who initiates)
   const myKey = nickToKey(myNick);
   const peerKey = nickToKey(peerNick);
-  const channelName = 'chat__' + [myKey, peerKey].sort().join('__');
-  storageKey = STORAGE_KEY_PREFIX + channelName;
+  const roomName = 'chat__' + [myKey, peerKey].sort().join('__');
+  activeRoomName = roomName;
+  activeMyKey = myKey;
+  storageKey = STORAGE_KEY_PREFIX + roomName;
+  hasOpenedChat = false;
+  shouldReconnect = true;
 
   document.getElementById('connect-btn').disabled = true;
   document.getElementById('status-info').style.display = '';
   setStatus('connecting', 'Đang kết nối đến máy chủ...');
 
-  // Remove previous channel if any
-  if (channel) {
-    channel.untrack();
-    sb.removeChannel(channel);
-    channel = null;
+  closeSocketOnly();
+  connectWebSocket();
+}
+
+function connectWebSocket() {
+  clearReconnectTimer();
+  const wsUrl = new URL(CHAT_WS_URL);
+  wsUrl.searchParams.set('room', activeRoomName);
+  wsUrl.searchParams.set('nick', myNick);
+  wsUrl.searchParams.set('key', activeMyKey);
+
+  let ws;
+  try {
+    ws = new WebSocket(wsUrl.toString());
+  } catch {
+    setStatus('offline', 'URL máy chủ không hợp lệ');
+    document.getElementById('connect-btn').disabled = false;
+    return;
   }
 
-  // Presence key must be a stable string (URL-safe nick key)
-  channel = sb.channel(channelName, {
-    config: {
-      broadcast: { self: false, ack: false },
-      presence: { key: myKey }
+  socket = ws;
+
+  ws.addEventListener('open', () => {
+    if (socket !== ws) return;
+    setStatus('online', 'Đã kết nối máy chủ');
+    startHeartbeat(ws);
+    if (!hasOpenedChat) {
+      hasOpenedChat = true;
+      openChatScreen();
+    } else {
+      refreshPresence();
     }
   });
 
-  channel
-    .on('broadcast', { event: 'msg' }, ({ payload }) => {
-      handleIncoming(payload);
-    })
-    .on('presence', { event: 'sync' }, () => {
+  ws.addEventListener('message', (event) => {
+    if (socket !== ws) return;
+    if (event.data === 'pong') return;
+
+    let data;
+    try {
+      data = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    if (!data || !data.type) return;
+
+    if (data.type === 'pong') return;
+
+    if (data.type === 'presence_sync' && Array.isArray(data.presences)) {
+      presencesByKey = new Map();
+      data.presences.forEach((p) => {
+        if (p && p.key && p.nick) presencesByKey.set(p.key, p.nick);
+      });
       refreshPresence();
-    })
-    .on('presence', { event: 'join' }, ({ newPresences }) => {
-      // Show system message when peer joins
-      if (newPresences && newPresences.some(p => p.nick === peerNick)) {
+    } else if (data.type === 'presence_join' && data.key && data.nick) {
+      presencesByKey.set(data.key, data.nick);
+      if (data.nick === peerNick) {
         addSystemMsg(`${peerNick} đã tham gia cuộc trò chuyện 👋`);
       }
       refreshPresence();
-    })
-    .on('presence', { event: 'leave' }, ({ leftPresences }) => {
-      if (leftPresences && leftPresences.some(p => p.nick === peerNick)) {
+    } else if (data.type === 'presence_leave' && data.key) {
+      const leftNick = data.nick || presencesByKey.get(data.key);
+      presencesByKey.delete(data.key);
+      if (leftNick === peerNick) {
         addSystemMsg(`${peerNick} đã rời cuộc trò chuyện`);
       }
       refreshPresence();
-    })
-    .subscribe(async (status) => {
-      if (status === 'SUBSCRIBED') {
-        setStatus('online', 'Đã kết nối máy chủ');
-        // Track our presence with actual nick in payload
-        await channel.track({ nick: myNick });
-        openChatScreen();
-      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-        setStatus('offline', 'Lỗi kết nối, thử lại...');
-        document.getElementById('connect-btn').disabled = false;
-      }
-    });
+    } else if (data.type === 'msg' && data.payload) {
+      handleIncoming(data.payload);
+    } else if (data.type === 'error' && data.message) {
+      showToast(data.message);
+    }
+  });
+
+  ws.addEventListener('close', () => {
+    if (socket !== ws) return;
+    stopHeartbeat();
+    socket = null;
+    isConnected = false;
+
+    if (!shouldReconnect) return;
+
+    if (!hasOpenedChat) {
+      setStatus('offline', 'Không thể kết nối máy chủ, thử lại...');
+      document.getElementById('connect-btn').disabled = false;
+      shouldReconnect = false;
+      return;
+    }
+
+    updateHeaderStatus('connecting', 'Mất kết nối, đang kết nối lại...');
+    reconnectTimer = setTimeout(() => {
+      if (shouldReconnect) connectWebSocket();
+    }, WS_RECONNECT_MS);
+  });
+
+  ws.addEventListener('error', () => {
+    if (socket !== ws) return;
+    // 'close' event sẽ chạy ngay sau 'error' để xử lý UI & reconnect
+  });
+}
+
+function startHeartbeat(ws) {
+  stopHeartbeat();
+  heartbeatTimer = setInterval(() => {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send('ping');
+    }
+  }, WS_HEARTBEAT_MS);
+}
+
+function stopHeartbeat() {
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+}
+
+function clearReconnectTimer() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+function closeSocketOnly() {
+  stopHeartbeat();
+  clearReconnectTimer();
+  presencesByKey.clear();
+  if (socket) {
+    const oldSocket = socket;
+    socket = null;
+    try { oldSocket.close(1000, 'closing'); } catch {}
+  }
 }
 
 function nickToKey(nick) {
@@ -1255,10 +1349,12 @@ function simpleHash(str) {
 }
 
 function refreshPresence() {
-  if (!channel) return;
-  const state = channel.presenceState();
-  // Each value is an array of presences for that key; check if peer's nick is present
-  const peerPresent = Object.values(state).flat().some(p => p.nick === peerNick);
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    isConnected = false;
+    updateHeaderStatus('connecting', 'Đang kết nối lại...');
+    return;
+  }
+  const peerPresent = Array.from(presencesByKey.values()).some((nick) => nick === peerNick);
   isConnected = peerPresent;
   if (peerPresent) {
     updateHeaderStatus('online', 'Đã kết nối');
@@ -1309,11 +1405,9 @@ function goBack() {
   }
   
   isConnected = false;
-  if (channel) {
-    channel.untrack();
-    sb.removeChannel(channel);
-    channel = null;
-  }
+  shouldReconnect = false;
+  hasOpenedChat = false;
+  closeSocketOnly();
 }
 
 // ===== INCOMING MESSAGES =====
@@ -1339,27 +1433,32 @@ function sendText() {
   const textarea = document.getElementById('msg-input');
   const text = textarea.value.trim();
   if (!text) return;
-  if (!isConnected) { showToast('Bạn chat chưa kết nối'); return; }
+  if (!isConnected || !socket || socket.readyState !== WebSocket.OPEN) {
+    showToast('Bạn chat chưa kết nối');
+    return;
+  }
 
   const msg = { id: genId(), from: 'me', type: 'text', content: text, time: Date.now() };
   saveMessage(msg);
   renderMessage(msg);
   scrollToBottom();
 
-  channel.send({
-    type: 'broadcast',
-    event: 'msg',
+  socket.send(JSON.stringify({
+    type: 'msg',
     payload: { type: 'text', id: msg.id, content: text, time: msg.time }
-  });
+  }));
 
   textarea.value = '';
   textarea.style.height = '';
 }
 
 function sendImage(dataUrl) {
-  if (!isConnected) { showToast('Bạn chat chưa kết nối'); return; }
+  if (!isConnected || !socket || socket.readyState !== WebSocket.OPEN) {
+    showToast('Bạn chat chưa kết nối');
+    return;
+  }
 
-  // Guard: base64 string too large for Supabase Broadcast free tier
+  // Guard: giữ kích thước ảnh gọn để không vượt giới hạn 512 KB của Worker
   if (dataUrl.length > IMG_MAX_B64 * 1.4) {
     showToast('Ảnh quá lớn để gửi, hãy chọn ảnh nhỏ hơn');
     return;
@@ -1370,11 +1469,10 @@ function sendImage(dataUrl) {
   renderMessage(msg);
   scrollToBottom();
 
-  channel.send({
-    type: 'broadcast',
-    event: 'msg',
+  socket.send(JSON.stringify({
+    type: 'msg',
     payload: { type: 'image', id: msg.id, content: dataUrl, time: msg.time }
-  });
+  }));
 }
 
 // ===== FILE INPUT =====
@@ -1668,7 +1766,8 @@ document.getElementById('peer-nick').addEventListener('input', function() {
 
 // Clean up presence on page close/reload
 window.addEventListener('beforeunload', () => {
-  if (channel) channel.untrack();
+  shouldReconnect = false;
+  closeSocketOnly();
 });
 </script>
 </body>
