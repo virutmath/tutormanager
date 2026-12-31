@@ -1748,18 +1748,39 @@ function clearUnreadCount() {
   document.title = BASE_TITLE;
   updateFavicon(false);
 }
+function reportPresenceState(forceVisible) {
+  if (!socket || socket.readyState !== WebSocket.OPEN) return;
+  const visible = typeof forceVisible === 'boolean'
+    ? forceVisible
+    : (!document.hidden && document.hasFocus());
+  try {
+    socket.send(JSON.stringify({ type: 'presence_state', visible }));
+  } catch {}
+}
+
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     clearUnreadCount();
     verifyOrReconnectSocket();
+    reportPresenceState(true);
+  } else {
+    reportPresenceState(false);
   }
 });
 window.addEventListener('focus', () => {
   clearUnreadCount();
   verifyOrReconnectSocket();
+  reportPresenceState(true);
+});
+window.addEventListener('blur', () => {
+  reportPresenceState(false);
+});
+window.addEventListener('pagehide', () => {
+  reportPresenceState(false);
 });
 window.addEventListener('pageshow', () => {
   verifyOrReconnectSocket();
+  reportPresenceState(!document.hidden);
 });
 window.addEventListener('online', () => {
   verifyOrReconnectSocket();
@@ -1828,6 +1849,7 @@ function connectWebSocket() {
     startHeartbeat(ws);
     flushPendingOutbox(ws);
     syncWebPushSubscription();
+    reportPresenceState(!document.hidden && document.hasFocus());
     refreshPresence();
   });
 

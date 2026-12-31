@@ -5,6 +5,8 @@ compatibility_date = "2025-05-01"
 [vars]
 # Cho phép nhiều origin cách nhau bằng dấu phẩy (không có dấu "/" ở cuối).
 ALLOWED_ORIGIN = "https://virutmath.github.io"
+# Public key của VAPID (an toàn khi để trong repo). VAPID_PRIVATE_KEY phải đặt dạng Secret trong Cloudflare Dashboard.
+VAPID_PUBLIC_KEY = "BC9GFgFyhQ0I-6p7wVz7KYHkfqfcD84071sfN1S8mPhRG8yddnCx_NXqx4Ls17bEdoAT0EP99KlW0xz62QNy1Xw"
 
 [[durable_objects.bindings]]
 name = "CHAT_ROOMS"

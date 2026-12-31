@@ -434,6 +434,16 @@ export class ChatRoom extends DurableObject {
       return;
     }
 
+    if (data.type === "presence_state") {
+      const currentMeta = ws.deserializeAttachment() || {};
+      ws.serializeAttachment({
+        ...currentMeta,
+        visible: Boolean(data.visible),
+        lastStateAt: Date.now()
+      });
+      return;
+    }
+
     if (data.type !== "msg" || !data.payload || typeof data.payload !== "object") return;
 
     const { type, id, content, time } = data.payload;
@@ -458,17 +468,20 @@ export class ChatRoom extends DurableObject {
       payload: cleanPayload
     });
 
-    const onlineKeys = new Set();
+    const activeVisibleKeys = new Set();
     for (const peer of this.ctx.getWebSockets()) {
       if (peer !== ws) {
         const peerMeta = peer.deserializeAttachment();
-        if (peerMeta?.key) onlineKeys.add(peerMeta.key);
+        // Chỉ bỏ qua Web Push khi peer đang thực sự nhìn thấy màn hình chat
+        if (peerMeta?.key && peerMeta.visible !== false) {
+          activeVisibleKeys.add(peerMeta.key);
+        }
         safeSend(peer, outbound);
       }
     }
 
-    // Gửi Web Push ngầm cho người đang offline/đã tắt PWA
-    this.ctx.waitUntil(this._notifyOfflinePeers(senderKey, senderNick, cleanPayload, onlineKeys));
+    // Gửi Web Push ngầm cho người đang offline, ngủ nền hoặc đã chuyển sang app khác
+    this.ctx.waitUntil(this._notifyOfflinePeers(senderKey, senderNick, cleanPayload, activeVisibleKeys));
   }
 
   async webSocketClose(ws, code, reason) {
